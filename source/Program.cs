@@ -38,10 +38,13 @@ namespace YoutubersLifeFixes
             readerParameters.AssemblyResolver = resolver;
             readerParameters.ReadingMode = ReadingMode.Immediate;
 
+            // Load the DLL into memory, so the input file isn't kept open.
+            // This allows patching in place (input and output being the same file).
             AssemblyDefinition assembly;
             try
             {
-                assembly = AssemblyDefinition.ReadAssembly(inputPath, readerParameters);
+                MemoryStream inputStream = new MemoryStream(File.ReadAllBytes(inputPath));
+                assembly = AssemblyDefinition.ReadAssembly(inputStream, readerParameters);
             }
             catch (Exception e)
             {
@@ -85,7 +88,35 @@ namespace YoutubersLifeFixes
                 return 2;
             }
 
-            assembly.Write(outputPath);
+            // Build the patched DLL in memory first, so a failed write can't leave a half-written file.
+            MemoryStream outputStream = new MemoryStream();
+            assembly.Write(outputStream);
+
+            try
+            {
+                bool patchingInPlace = string.Equals(Path.GetFullPath(inputPath), Path.GetFullPath(outputPath), StringComparison.OrdinalIgnoreCase);
+                string backupPath = inputPath + ".bak";
+                if (patchingInPlace && !File.Exists(backupPath))
+                {
+                    File.Copy(inputPath, backupPath);
+                    Console.WriteLine("Backed up the original to " + backupPath);
+                }
+
+                File.WriteAllBytes(outputPath, outputStream.ToArray());
+            }
+            catch (IOException e)
+            {
+                Console.WriteLine("[failed]  Could not write " + outputPath + ": " + e.Message);
+                Console.WriteLine("Close Youtubers Life first - the game locks this file while it's running. Nothing was changed.");
+                return 1;
+            }
+            catch (UnauthorizedAccessException e)
+            {
+                Console.WriteLine("[failed]  Could not write " + outputPath + ": " + e.Message);
+                Console.WriteLine("Nothing was changed.");
+                return 1;
+            }
+
             Console.WriteLine("Wrote " + outputPath);
             return 0;
         }
