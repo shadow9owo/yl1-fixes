@@ -4,6 +4,7 @@
 //   2. Opening-act gigs never use venue 3   -> top-10 organizers book venue 3
 //   3. Fashion "total color look" check     -> compare the outfit's two colors
 //   4. Notification wait time never saved   -> save data.waitTime
+//   5. Can't select Station 1 when recording -> keep the station dropdown's value in sync
 //
 // Usage: Patcher <input dll> <output dll>
 // Each fix checks whether it is already applied, so running this twice is safe.
@@ -55,6 +56,7 @@ namespace YoutubersLifeFixes
             fixes.Add(new OpeningActVenueFix());
             fixes.Add(new TotalColorLookFix());
             fixes.Add(new NotificationWaitTimeFix());
+            fixes.Add(new StationSelectFix());
 
             int appliedCount = 0;
             try
