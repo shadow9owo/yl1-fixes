@@ -10,3 +10,4 @@ list of implemented fixes:
 - guest appearances dont remove subs anymore (gaming and cooking career) 
 - total color look check fix (fashion career) 
 - notification wait time gets saved now (all careers) 
+- collaborators dont get stuck after you use their pc (all careers) 
