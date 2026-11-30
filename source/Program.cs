@@ -33,14 +33,22 @@ namespace YoutubersLifeFixes
 
         public static int Main(string[] args)
         {
-            if (args.Length != 2)
+            if (args.Length < 1)
             {
                 Console.WriteLine("Usage: Patcher <input Assembly-CSharp.dll> <output dll>");
                 return ExitError;
             }
 
             string inputPath = args[0];
-            string outputPath = args[1];
+            string outputPath;
+
+            if (args.Length < 2)
+            {
+                outputPath = inputPath;
+            }else
+            {
+                outputPath = args[1];   
+            }
 
             AssemblyDefinition assembly = ReadAssembly(inputPath);
             if (assembly == null)
