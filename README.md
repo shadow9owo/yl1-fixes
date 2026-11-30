@@ -2,6 +2,7 @@
 A patcher for youtubers life 1.
 
 list of implemented fixes:
+
 - radiofy hover button fix (music career) 
 - concert venues 2 and 3 now unlock (music career) 
 - opening act gigs can use the big venue (music career) 
