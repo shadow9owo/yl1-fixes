@@ -4,13 +4,9 @@ using Mono.Cecil.Cil;
 
 namespace YoutubersLifeFixes
 {
-    // Small lookup helpers so each fix reads like "find X, change Y".
-    // Every Find* method throws with a clear message if the thing isn't there,
-    // which usually means the game version is different.
+    //self explanatory
     public static class CecilHelpers
     {
-        // ---- finding types, fields and methods ----
-
         public static TypeDefinition FindType(ModuleDefinition module, string typeName)
         {
             TypeDefinition type = module.GetType(typeName);
