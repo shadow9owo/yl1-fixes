@@ -5,14 +5,14 @@ using Mono.Cecil.Rocks;
 
 namespace YoutubersLifeFixes.Fixes
 {
-    /// <summary>
-    /// Bug: StoryEventConcert.AcceptStory assigns the same venue in both ranking branches:
-    ///
-    ///     else if (ranking &lt; maxRankingMid)   type = Concierto2;   // should be Concierto3
-    ///     else if (ranking &lt; maxRankingSmall) type = Concierto2;
-    ///
-    /// Fix: top-10 organizers book the player into venue 3 (Concierto3).
-    /// </summary>
+    // Bug: opening-act gigs never use venue 3.
+    //
+    // StoryEventConcert.AcceptStory assigns the same venue in both ranking branches:
+    //
+    //     else if (ranking < maxRankingMid)   type = Concierto2;   // should be Concierto3
+    //     else if (ranking < maxRankingSmall) type = Concierto2;
+    //
+    // Fix: top-10 organizers book the player into venue 3 (Concierto3).
     public class OpeningActVenueFix : IFix
     {
         public string Name
@@ -22,39 +22,23 @@ namespace YoutubersLifeFixes.Fixes
 
         public bool Apply(ModuleDefinition module)
         {
-            TypeDefinition eventType = null;
-            foreach (TypeDefinition nested in module.GetType("EventDAO").NestedTypes)
-            {
-                if (nested.Name == "EType")
-                {
-                    eventType = nested;
-                }
-            }
-            if (eventType == null)
-            {
-                throw new Exception("EventDAO.EType not found");
-            }
+            TypeDefinition eventType = CecilHelpers.FindNestedType(CecilHelpers.FindType(module, "EventDAO"), "EType");
+            int venue2 = CecilHelpers.GetEnumValue(eventType, "Concierto2");
+            int venue3 = CecilHelpers.GetEnumValue(eventType, "Concierto3");
 
-            int concierto2 = CecilHelpers.GetEnumValue(eventType, "Concierto2");
-            int concierto3 = CecilHelpers.GetEnumValue(eventType, "Concierto3");
-
-            MethodDefinition method = CecilHelpers.GetMethod(module, "StoryEventConcert", "AcceptStory");
+            MethodDefinition method = CecilHelpers.FindMethod(module, "StoryEventConcert", "AcceptStory");
             method.Body.SimplifyMacros();
 
-            Instruction assignedVenue = FindVenueAssignedForTopTen(method);
-            int currentVenue = (int)assignedVenue.Operand;
+            Instruction topTenVenue = FindVenueForTopTen(method);
+            int currentVenue = (int)topTenVenue.Operand;
 
-            bool changed;
-            if (currentVenue == concierto2)
+            bool changed = false;
+            if (currentVenue == venue2)
             {
-                assignedVenue.Operand = concierto3;
+                topTenVenue.Operand = venue3;
                 changed = true;
             }
-            else if (currentVenue == concierto3)
-            {
-                changed = false;
-            }
-            else
+            else if (currentVenue != venue3)
             {
                 throw new Exception("AcceptStory: unexpected venue value " + currentVenue);
             }
@@ -63,21 +47,18 @@ namespace YoutubersLifeFixes.Fixes
             return changed;
         }
 
-        // The branch is `if (ranking < maxRankingMid) { type = <venue>; }`.
-        // The first int constant after the maxRankingMid load is that <venue>.
-        private static Instruction FindVenueAssignedForTopTen(MethodDefinition method)
+        // The branch is "if (ranking < maxRankingMid) { type = <venue>; }".
+        // Returns the first int constant after maxRankingMid is loaded, which is that <venue>.
+        private static Instruction FindVenueForTopTen(MethodDefinition method)
         {
-            bool foundMidCheck = false;
+            bool afterMidCheck = false;
             foreach (Instruction instruction in method.Body.Instructions)
             {
-                FieldReference field = instruction.Operand as FieldReference;
-                if (field != null && field.Name == "maxRankingMid")
+                if (CecilHelpers.IsFieldLoad(instruction, "maxRankingMid"))
                 {
-                    foundMidCheck = true;
-                    continue;
+                    afterMidCheck = true;
                 }
-
-                if (foundMidCheck && instruction.OpCode == OpCodes.Ldc_I4)
+                else if (afterMidCheck && instruction.OpCode == OpCodes.Ldc_I4)
                 {
                     return instruction;
                 }

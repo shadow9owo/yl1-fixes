@@ -1,16 +1,16 @@
-using System;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using Mono.Collections.Generic;
 
 namespace YoutubersLifeFixes.Fixes
 {
-    /// <summary>
-    /// Bug: UINotificationBox saves a notification's wait time from itself:
-    ///
-    ///     notificaciones.Waittime = notificaciones.Waittime;
-    ///
-    /// Fix: save the real value, notificaciones.Waittime = data.waitTime;
-    /// </summary>
+    // Bug: UINotificationBox saves a notification's wait time from itself:
+    //
+    //     notificaciones.Waittime = notificaciones.Waittime;
+    //
+    // Fix: save the real value:
+    //
+    //     notificaciones.Waittime = data.waitTime;
     public class NotificationWaitTimeFix : IFix
     {
         public string Name
@@ -20,9 +20,9 @@ namespace YoutubersLifeFixes.Fixes
 
         public bool Apply(ModuleDefinition module)
         {
-            TypeDefinition boxType = module.GetType("UINotificationBox");
-            FieldDefinition dataField = FindField(boxType, "data");
-            FieldDefinition waitTimeField = FindField(dataField.FieldType.Resolve(), "waitTime");
+            TypeDefinition boxType = CecilHelpers.FindType(module, "UINotificationBox");
+            FieldDefinition dataField = CecilHelpers.FindField(boxType, "data");
+            FieldDefinition waitTimeField = CecilHelpers.FindField(dataField.FieldType.Resolve(), "waitTime");
 
             bool changed = false;
 
@@ -33,44 +33,32 @@ namespace YoutubersLifeFixes.Fixes
                     continue;
                 }
 
-                Mono.Collections.Generic.Collection<Instruction> code = method.Body.Instructions;
+                Collection<Instruction> code = method.Body.Instructions;
                 ILProcessor il = method.Body.GetILProcessor();
 
                 for (int i = 1; i + 1 < code.Count; i++)
                 {
-                    // Before:  ldloc n;  ldloc n;  callvirt get_Waittime;  callvirt set_Waittime
-                    // After:   ldloc n;  ldarg.0;  ldfld data;  ldfld waitTime;  callvirt set_Waittime
                     if (!CecilHelpers.IsCall(code[i], "get_Waittime") || !CecilHelpers.IsCall(code[i + 1], "set_Waittime"))
                     {
                         continue;
                     }
 
-                    Instruction loadGetterTarget = code[i - 1];
-                    loadGetterTarget.OpCode = OpCodes.Ldarg_0;
-                    loadGetterTarget.Operand = null;
+                    // Before:  ldloc n   ldloc n    callvirt get_Waittime                 callvirt set_Waittime
+                    // After:   ldloc n   ldarg.0    ldfld data          ldfld waitTime    callvirt set_Waittime
+                    Instruction loadNotification = code[i - 1];
+                    Instruction getWaittime = code[i];
 
-                    Instruction getter = code[i];
-                    getter.OpCode = OpCodes.Ldfld;
-                    getter.Operand = dataField;
+                    loadNotification.OpCode = OpCodes.Ldarg_0;
+                    loadNotification.Operand = null;
+                    getWaittime.OpCode = OpCodes.Ldfld;
+                    getWaittime.Operand = dataField;
+                    CecilHelpers.InsertAfter(il, getWaittime, il.Create(OpCodes.Ldfld, waitTimeField));
 
-                    il.InsertAfter(getter, il.Create(OpCodes.Ldfld, module.ImportReference(waitTimeField)));
                     changed = true;
                 }
             }
 
             return changed;
-        }
-
-        private static FieldDefinition FindField(TypeDefinition type, string fieldName)
-        {
-            foreach (FieldDefinition field in type.Fields)
-            {
-                if (field.Name == fieldName)
-                {
-                    return field;
-                }
-            }
-            throw new Exception(type.Name + "." + fieldName + " not found");
         }
     }
 }

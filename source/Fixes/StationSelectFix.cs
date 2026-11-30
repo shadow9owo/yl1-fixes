@@ -1,25 +1,23 @@
 using System;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
-using Mono.Cecil.Rocks;
+using Mono.Collections.Generic;
 
 namespace YoutubersLifeFixes.Fixes
 {
-    /// <summary>
-    /// Bug: in the video creation screen you can't switch back to Station 1.
-    ///
-    /// UIVideoCreativity.setPCGroup rebuilds the station dropdown with ClearAndAddOptions,
-    /// which calls Unity's Dropdown.ClearOptions() and silently resets the value to 0 (Station 1).
-    /// It then writes the selected station's name into the caption by hand, but never restores
-    /// the dropdown's value. The dropdown therefore "thinks" Station 1 is selected while showing
-    /// another station, and clicking Station 1 does nothing because the value doesn't change.
-    ///
-    /// Fix: right after rebuilding the options, restore the value without firing the callback
-    /// (the resolution dropdown a few lines further down already restores its value):
-    ///
-    ///     dropPCGroups.ClearAndAddOptions(...);
-    ///     dropPCGroups.SetValueWithoutNotify(UIController.instance.pc_group_selected);
-    /// </summary>
+    // Bug: in the video recording screen you can't switch back to Station 1.
+    //
+    // UIVideoCreativity.setPCGroup rebuilds the station dropdown with ClearAndAddOptions,
+    // which calls Unity's Dropdown.ClearOptions() and silently resets the value to 0 (Station 1).
+    // It then writes the selected station's name into the caption by hand, but never restores
+    // the value. So the dropdown shows e.g. "Station 2" while internally Station 1 is selected,
+    // and clicking Station 1 does nothing because the value doesn't change.
+    //
+    // Fix: restore the value right after rebuilding the options, without firing the change
+    // callback again (the resolution dropdown a few lines further down already does this):
+    //
+    //     dropPCGroups.ClearAndAddOptions(...);
+    //     dropPCGroups.SetValueWithoutNotify(UIController.instance.pc_group_selected);
     public class StationSelectFix : IFix
     {
         public string Name
@@ -29,104 +27,58 @@ namespace YoutubersLifeFixes.Fixes
 
         public bool Apply(ModuleDefinition module)
         {
-            MethodDefinition method = CecilHelpers.GetMethod(module, "UIVideoCreativity", "setPCGroup");
-            Mono.Collections.Generic.Collection<Instruction> code = method.Body.Instructions;
-
-            foreach (Instruction instruction in code)
+            MethodDefinition method = CecilHelpers.FindMethod(module, "UIVideoCreativity", "setPCGroup");
+            if (CecilHelpers.ContainsCall(method, "SetValueWithoutNotify"))
             {
-                if (CecilHelpers.IsCall(instruction, "SetValueWithoutNotify"))
-                {
-                    return false;
-                }
+                return false;
             }
 
-            FieldReference dropPCGroups = null;
-            FieldReference pcGroupSelected = null;
-            MethodReference getUIController = null;
-            Instruction rebuild = null;
+            FieldDefinition dropPCGroups = CecilHelpers.FindField(CecilHelpers.FindType(module, "UIVideoCreativity"), "dropPCGroups");
+            MethodDefinition getUIController = CecilHelpers.FindMethod(module, "UIController", "get_instance");
+            FieldDefinition pcGroupSelected = CecilHelpers.FindField(CecilHelpers.FindType(module, "UIController"), "pc_group_selected");
+            MethodReference setValueWithoutNotify = module.ImportReference(
+                CecilHelpers.FindMethodInBaseTypes(dropPCGroups.FieldType, "SetValueWithoutNotify", 1));
 
-            for (int i = 0; i < code.Count; i++)
-            {
-                FieldReference field = code[i].Operand as FieldReference;
-                if (field != null && field.Name == "dropPCGroups")
-                {
-                    dropPCGroups = field;
-                }
-                if (field != null && field.Name == "pc_group_selected" && pcGroupSelected == null)
-                {
-                    pcGroupSelected = field;
-                }
-                if (getUIController == null && CecilHelpers.IsCall(code[i], "get_instance", "UIController"))
-                {
-                    getUIController = (MethodReference)code[i].Operand;
-                }
-                // the ClearAndAddOptions call that rebuilds dropPCGroups
-                if (rebuild == null && CecilHelpers.IsCall(code[i], "ClearAndAddOptions") && dropPCGroups != null
-                    && LoadsField(code, i, "dropPCGroups"))
-                {
-                    rebuild = code[i];
-                }
-            }
-
-            if (dropPCGroups == null || pcGroupSelected == null || getUIController == null || rebuild == null)
-            {
-                throw new Exception("UIVideoCreativity.setPCGroup: station dropdown rebuild not found");
-            }
-
-            MethodReference setValueWithoutNotify = module.ImportReference(FindDropdownMethod(dropPCGroups, "SetValueWithoutNotify"));
+            Instruction rebuild = FindStationListRebuild(method);
 
             ILProcessor il = method.Body.GetILProcessor();
-            Instruction[] newCode = new Instruction[]
-            {
+            CecilHelpers.InsertAfter(il, rebuild,
+                // this.dropPCGroups.SetValueWithoutNotify(UIController.instance.pc_group_selected);
                 il.Create(OpCodes.Ldarg_0),
                 il.Create(OpCodes.Ldfld, dropPCGroups),
                 il.Create(OpCodes.Call, getUIController),
                 il.Create(OpCodes.Ldfld, pcGroupSelected),
-                il.Create(OpCodes.Callvirt, setValueWithoutNotify),
-            };
+                il.Create(OpCodes.Callvirt, setValueWithoutNotify));
 
-            Instruction insertAfter = rebuild;
-            foreach (Instruction instruction in newCode)
-            {
-                il.InsertAfter(insertAfter, instruction);
-                insertAfter = instruction;
-            }
-
-            method.Body.OptimizeMacros();
             return true;
         }
 
-        // True if the call at callIndex is made on the given field, e.g. this.dropPCGroups.ClearAndAddOptions(...)
-        // (the field load is a few instructions before the call, before its arguments are pushed).
-        private static bool LoadsField(Mono.Collections.Generic.Collection<Instruction> code, int callIndex, string fieldName)
+        // Finds "this.dropPCGroups.ClearAndAddOptions(...)". The method rebuilds several dropdowns,
+        // so for each ClearAndAddOptions call, look back at which field the call is made on:
+        //     ldarg.0;  ldfld dropPCGroups;  (arguments...);  callvirt ClearAndAddOptions
+        private static Instruction FindStationListRebuild(MethodDefinition method)
         {
-            for (int i = callIndex - 1; i >= 0 && i >= callIndex - 6; i--)
+            Collection<Instruction> code = method.Body.Instructions;
+            for (int i = 0; i < code.Count; i++)
             {
-                FieldReference field = code[i].Operand as FieldReference;
-                if (field != null && code[i].OpCode == OpCodes.Ldfld)
+                if (!CecilHelpers.IsCall(code[i], "ClearAndAddOptions"))
                 {
-                    return field.Name == fieldName;
+                    continue;
                 }
-            }
-            return false;
-        }
 
-        // Walks up from DropDownImproved to UnityEngine.UI.Dropdown to find the method.
-        private static MethodDefinition FindDropdownMethod(FieldReference dropdownField, string methodName)
-        {
-            TypeDefinition type = dropdownField.FieldType.Resolve();
-            while (type != null)
-            {
-                foreach (MethodDefinition method in type.Methods)
+                for (int back = i - 1; back >= 0 && back >= i - 6; back--)
                 {
-                    if (method.Name == methodName && method.Parameters.Count == 1)
+                    if (code[back].OpCode == OpCodes.Ldfld)
                     {
-                        return method;
+                        if (CecilHelpers.IsFieldLoad(code[back], "dropPCGroups"))
+                        {
+                            return code[i];
+                        }
+                        break;
                     }
                 }
-                type = type.BaseType == null ? null : type.BaseType.Resolve();
             }
-            throw new Exception("Dropdown." + methodName + " not found");
+            throw new Exception("UIVideoCreativity.setPCGroup: station dropdown rebuild not found");
         }
     }
 }

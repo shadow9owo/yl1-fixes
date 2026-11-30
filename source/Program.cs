@@ -1,12 +1,14 @@
-﻿// Youtubers Life bug fixes, applied to YoutubersLife_Data/Managed/Assembly-CSharp.dll.
+// Youtubers Life bug fixes, applied to YoutubersLife_Data/Managed/Assembly-CSharp.dll.
 //
-//   1. Concert venues 2/3 never unlock      -> also unlock at 100k / 1M subscribers
-//   2. Opening-act gigs never use venue 3   -> top-10 organizers book venue 3
-//   3. Fashion "total color look" check     -> compare the outfit's two colors
-//   4. Notification wait time never saved   -> save data.waitTime
-//   5. Can't select Station 1 when recording -> keep the station dropdown's value in sync
+//   1. Concert venues 2/3 never unlock        -> also unlock at 100k / 1M subscribers
+//   2. Opening-act gigs never use venue 3     -> top-10 organizers book venue 3
+//   3. Fashion "total color look" check       -> compare the outfit's two colors
+//   4. Notification wait time never saved     -> save data.waitTime
+//   5. Can't select Station 1 when recording  -> keep the station dropdown's value in sync
+//   6. Guest Star appearances can lose 10k subs -> never take subscribers away
 //
-// Usage: Patcher <input dll> <output dll>
+// Usage:   Patcher <input dll> <output dll>
+//          Input and output may be the same file; the original is then backed up to <dll>.bak.
 // Each fix checks whether it is already applied, so running this twice is safe.
 // Exit codes: 0 = output written, 2 = nothing to do (all fixes present), 1 = error.
 
@@ -20,17 +22,57 @@ namespace YoutubersLifeFixes
 {
     public class Program
     {
+        private const int ExitWritten = 0;
+        private const int ExitError = 1;
+        private const int ExitNothingToDo = 2;
+
         public static int Main(string[] args)
         {
             if (args.Length != 2)
             {
                 Console.WriteLine("Usage: Patcher <input Assembly-CSharp.dll> <output dll>");
-                return 1;
+                return ExitError;
             }
 
             string inputPath = args[0];
             string outputPath = args[1];
 
+            AssemblyDefinition assembly = ReadAssembly(inputPath);
+            if (assembly == null)
+            {
+                return ExitError;
+            }
+
+            int appliedCount = ApplyFixes(assembly.MainModule);
+            if (appliedCount < 0)
+            {
+                return ExitError;
+            }
+            if (appliedCount == 0)
+            {
+                Console.WriteLine("All fixes are already present. Nothing written.");
+                return ExitNothingToDo;
+            }
+
+            return WriteAssembly(assembly, inputPath, outputPath) ? ExitWritten : ExitError;
+        }
+
+        private static List<IFix> AllFixes()
+        {
+            List<IFix> fixes = new List<IFix>();
+            fixes.Add(new VenueUnlockFix());
+            fixes.Add(new OpeningActVenueFix());
+            fixes.Add(new TotalColorLookFix());
+            fixes.Add(new NotificationWaitTimeFix());
+            fixes.Add(new StationSelectFix());
+            fixes.Add(new GuestAppearanceFix());
+            return fixes;
+        }
+
+        // Loads the DLL into memory, so the file isn't kept open and can be overwritten later.
+        private static AssemblyDefinition ReadAssembly(string inputPath)
+        {
+            // The Unity DLLs next to the game DLL are needed to resolve its references.
             DefaultAssemblyResolver resolver = new DefaultAssemblyResolver();
             resolver.AddSearchDirectory(Path.GetDirectoryName(Path.GetFullPath(inputPath)));
 
@@ -38,57 +80,48 @@ namespace YoutubersLifeFixes
             readerParameters.AssemblyResolver = resolver;
             readerParameters.ReadingMode = ReadingMode.Immediate;
 
-            // Load the DLL into memory, so the input file isn't kept open.
-            // This allows patching in place (input and output being the same file).
-            AssemblyDefinition assembly;
             try
             {
                 MemoryStream inputStream = new MemoryStream(File.ReadAllBytes(inputPath));
-                assembly = AssemblyDefinition.ReadAssembly(inputStream, readerParameters);
+                return AssemblyDefinition.ReadAssembly(inputStream, readerParameters);
             }
             catch (Exception e)
             {
                 Console.WriteLine("[failed]  Could not read " + inputPath + ": " + e.Message);
                 Console.WriteLine("Run this on the DLL inside YoutubersLife_Data/Managed, so the Unity DLLs next to it can be found.");
-                return 1;
+                return null;
             }
-            ModuleDefinition module = assembly.MainModule;
+        }
 
-            List<IFix> fixes = new List<IFix>();
-            fixes.Add(new VenueUnlockFix());
-            fixes.Add(new OpeningActVenueFix());
-            fixes.Add(new TotalColorLookFix());
-            fixes.Add(new NotificationWaitTimeFix());
-            fixes.Add(new StationSelectFix());
-
+        // Returns how many fixes were applied, or -1 if one failed (then nothing should be written).
+        private static int ApplyFixes(ModuleDefinition module)
+        {
             int appliedCount = 0;
-            try
+            foreach (IFix fix in AllFixes())
             {
-                foreach (IFix fix in fixes)
+                try
                 {
                     bool changed = fix.Apply(module);
-                    string status = changed ? "[applied]" : "[already]";
-                    Console.WriteLine(status + " " + fix.Name);
+                    Console.WriteLine((changed ? "[applied] " : "[already] ") + fix.Name);
                     if (changed)
                     {
                         appliedCount++;
                     }
                 }
+                catch (Exception e)
+                {
+                    Console.WriteLine("[failed]  " + fix.Name + ": " + e.Message);
+                    Console.WriteLine("Nothing was written. The game version may differ from the one these fixes were made for.");
+                    return -1;
+                }
             }
-            catch (Exception e)
-            {
-                Console.WriteLine("[failed]  " + e.Message);
-                Console.WriteLine("Nothing was written. The game version may differ from the one these fixes were made for.");
-                return 1;
-            }
+            return appliedCount;
+        }
 
-            if (appliedCount == 0)
-            {
-                Console.WriteLine("All fixes are already present. Nothing written.");
-                return 2;
-            }
-
-            // Build the patched DLL in memory first, so a failed write can't leave a half-written file.
+        // Builds the patched DLL in memory first, so a failed write can't leave a half-written file.
+        // When patching in place, backs up the original to .bak (once).
+        private static bool WriteAssembly(AssemblyDefinition assembly, string inputPath, string outputPath)
+        {
             MemoryStream outputStream = new MemoryStream();
             assembly.Write(outputStream);
 
@@ -108,17 +141,17 @@ namespace YoutubersLifeFixes
             {
                 Console.WriteLine("[failed]  Could not write " + outputPath + ": " + e.Message);
                 Console.WriteLine("Close Youtubers Life first - the game locks this file while it's running. Nothing was changed.");
-                return 1;
+                return false;
             }
             catch (UnauthorizedAccessException e)
             {
                 Console.WriteLine("[failed]  Could not write " + outputPath + ": " + e.Message);
                 Console.WriteLine("Nothing was changed.");
-                return 1;
+                return false;
             }
 
             Console.WriteLine("Wrote " + outputPath);
-            return 0;
+            return true;
         }
     }
 }

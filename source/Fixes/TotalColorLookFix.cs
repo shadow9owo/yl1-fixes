@@ -1,19 +1,18 @@
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
+using Mono.Collections.Generic;
 
 namespace YoutubersLifeFixes.Fixes
 {
-    /// <summary>
-    /// Bug: VideoMakerModa compares a color with itself, which is always true:
-    ///
-    ///     else if (color.Id == color.Id)    // "good total color look" comment
-    ///
-    /// so the "bad" comment can never appear.
-    ///
-    /// Fix: compare the outfit's two colors, color.Id == color2.Id,
-    /// where color2 = ClothDAO.GetColor(modaSet.Id_color2).
-    /// </summary>
+    // Bug: the fashion "total color look" check compares a color with itself:
+    //
+    //     else if (color.Id == color.Id)    // always true
+    //
+    // so every outfit gets the "good" comment and the "bad" one can never appear.
+    //
+    // Fix: compare the outfit's two colors, color.Id == color2.Id,
+    // where color2 = ClothDAO.GetColor(modaSet.Id_color2).
     public class TotalColorLookFix : IFix
     {
         public string Name
@@ -25,7 +24,7 @@ namespace YoutubersLifeFixes.Fixes
         {
             bool changed = false;
 
-            foreach (MethodDefinition method in module.GetType("VideoMakerModa").Methods)
+            foreach (MethodDefinition method in CecilHelpers.FindType(module, "VideoMakerModa").Methods)
             {
                 if (!method.HasBody)
                 {
@@ -34,8 +33,8 @@ namespace YoutubersLifeFixes.Fixes
 
                 method.Body.SimplifyMacros();
 
-                VariableDefinition color2 = FindColor2Variable(method);
-                if (color2 != null && FixSelfComparison(method, color2))
+                VariableDefinition color2 = FindColor2(method);
+                if (color2 != null && ReplaceSelfComparison(method, color2))
                 {
                     changed = true;
                 }
@@ -46,10 +45,10 @@ namespace YoutubersLifeFixes.Fixes
             return changed;
         }
 
-        // Looks for: color2 = ClothDAO.GetColor(modaSet.Id_color2);
-        private static VariableDefinition FindColor2Variable(MethodDefinition method)
+        // Finds the variable in: color2 = ClothDAO.GetColor(modaSet.Id_color2);
+        private static VariableDefinition FindColor2(MethodDefinition method)
         {
-            Mono.Collections.Generic.Collection<Instruction> code = method.Body.Instructions;
+            Collection<Instruction> code = method.Body.Instructions;
             for (int i = 0; i + 2 < code.Count; i++)
             {
                 if (CecilHelpers.IsCall(code[i], "get_Id_color2")
@@ -62,29 +61,26 @@ namespace YoutubersLifeFixes.Fixes
             return null;
         }
 
-        // Looks for: x.Id == x.Id  (two loads of the same Cloth_color variable)
-        // and changes the second load to color2.
-        private static bool FixSelfComparison(MethodDefinition method, VariableDefinition color2)
+        // Turns "x.Id == x.Id" (same Cloth_color variable twice) into "x.Id == color2.Id".
+        private static bool ReplaceSelfComparison(MethodDefinition method, VariableDefinition color2)
         {
-            Mono.Collections.Generic.Collection<Instruction> code = method.Body.Instructions;
+            Collection<Instruction> code = method.Body.Instructions;
             bool changed = false;
 
             for (int i = 0; i + 3 < code.Count; i++)
             {
-                bool loadsTwoColorIds =
-                    code[i].OpCode == OpCodes.Ldloc
-                    && CecilHelpers.IsCall(code[i + 1], "get_Id", "Cloth_color")
-                    && code[i + 2].OpCode == OpCodes.Ldloc
-                    && CecilHelpers.IsCall(code[i + 3], "get_Id", "Cloth_color");
-
-                if (!loadsTwoColorIds)
+                // ldloc x;  call Cloth_color.get_Id;  ldloc y;  call Cloth_color.get_Id
+                bool comparesTwoColorIds =
+                    code[i].OpCode == OpCodes.Ldloc && CecilHelpers.IsCall(code[i + 1], "get_Id", "Cloth_color")
+                    && code[i + 2].OpCode == OpCodes.Ldloc && CecilHelpers.IsCall(code[i + 3], "get_Id", "Cloth_color");
+                if (!comparesTwoColorIds)
                 {
                     continue;
                 }
 
-                VariableDefinition first = (VariableDefinition)code[i].Operand;
-                VariableDefinition second = (VariableDefinition)code[i + 2].Operand;
-                if (first == second && first != color2)
+                VariableDefinition left = (VariableDefinition)code[i].Operand;
+                VariableDefinition right = (VariableDefinition)code[i + 2].Operand;
+                if (left == right && left != color2)
                 {
                     code[i + 2].Operand = color2;
                     changed = true;
