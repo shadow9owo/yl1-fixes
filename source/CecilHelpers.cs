@@ -17,6 +17,53 @@ namespace YoutubersLifeFixes
             return type;
         }
 
+        // Finds a type in one of the DLLs the game references, e.g. "UnityEngine.Canvas".
+        public static TypeDefinition FindReferencedType(ModuleDefinition module, string fullName)
+        {
+            foreach (AssemblyNameReference reference in module.AssemblyReferences)
+            {
+                AssemblyDefinition assembly = module.AssemblyResolver.Resolve(reference);
+                if (assembly == null)
+                {
+                    continue;
+                }
+
+                TypeDefinition type = assembly.MainModule.GetType(fullName);
+                if (type != null)
+                {
+                    return type;
+                }
+            }
+            throw new Exception("Type " + fullName + " not found in the game's referenced DLLs");
+        }
+
+        // Finds a method by name and parameter types, e.g. ("RectangleContainsScreenPoint", "RectTransform", "Vector2", "Camera").
+        public static MethodDefinition FindMethod(TypeDefinition type, string methodName, params string[] parameterTypeNames)
+        {
+            foreach (MethodDefinition method in type.Methods)
+            {
+                if (method.Name != methodName || method.Parameters.Count != parameterTypeNames.Length)
+                {
+                    continue;
+                }
+
+                bool parametersMatch = true;
+                for (int i = 0; i < parameterTypeNames.Length; i++)
+                {
+                    if (method.Parameters[i].ParameterType.Name != parameterTypeNames[i])
+                    {
+                        parametersMatch = false;
+                    }
+                }
+
+                if (parametersMatch)
+                {
+                    return method;
+                }
+            }
+            throw new Exception(type.Name + "." + methodName + " not found");
+        }
+
         public static TypeDefinition FindNestedType(TypeDefinition type, string nestedName)
         {
             foreach (TypeDefinition nested in type.NestedTypes)

@@ -6,7 +6,7 @@
 //   4. Notification wait time never saved     -> save data.waitTime
 //   5. Can't select Station 1 when recording  -> keep the station dropdown's value in sync
 //   6. Guest Star appearances can lose 10k subs -> never take subscribers away
-//   7. Radiofy station buttons flash on hover  -> hide them one frame later, cancel on re-enter
+//   7. Radiofy station buttons flash on hover  -> only hide them when the mouse really leaves the station
 //   8. Collaborator stuck after you use their PC -> send them back to edit when the PC is free
 //
 // Usage:   Patcher <input dll> <output dll>
