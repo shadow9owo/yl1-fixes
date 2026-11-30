@@ -11,3 +11,6 @@ list of implemented fixes:
 - total color look check fix (fashion career) 
 - notification wait time gets saved now (all careers) 
 - collaborators dont get stuck after you use their pc (all careers) 
+- public concert jobs book a concert instead of a disco party (music career) 
+- play button awards wait until youre home so you dont miss the ceremony (all careers) 
+- events that already ended while you were away dont drag you there anymore (all careers) 

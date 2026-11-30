@@ -8,6 +8,9 @@
 //   6. Guest Star appearances can lose 10k subs -> never take subscribers away
 //   7. Radiofy station buttons flash on hover  -> only hide them when the mouse really leaves the station
 //   8. Collaborator stuck after you use their PC -> send them back to edit when the PC is free
+//   9. Public concert job books a disco party  -> pick the concert venue when accepting
+//  10. Play button award lost if you're away   -> only hand out milestones while you're home
+//  11. Overdue events drag you there late      -> skip booked events that already ended while you were away
 //
 // Usage:   Patcher <input dll> <output dll>
 //          Input and output may be the same file; the original is then backed up to <dll>.bak.
@@ -70,6 +73,9 @@ namespace YoutubersLifeFixes
             fixes.Add(new GuestAppearanceFix());
             fixes.Add(new RadiofyHoverFix());
             fixes.Add(new CollaboratorEditingFix());
+            fixes.Add(new PublicConcertVenueFix());
+            fixes.Add(new SubscriberAwardFix());
+            fixes.Add(new OverdueEventFix());
             return fixes;
         }
 
