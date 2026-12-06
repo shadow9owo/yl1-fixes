@@ -11,6 +11,7 @@
 //   9. Public concert job books a disco party  -> pick the concert venue when accepting
 //  10. Play button award lost if you're away   -> only hand out milestones while you're home
 //  11. Overdue events drag you there late      -> skip booked events that already ended while you were away
+//  12. Mini-stories after school/exams/events never show (Dad's letters) -> raise them once you're home and free
 //
 // Usage:   Patcher <input dll> <output dll>
 //          Input and output may be the same file; the original is then backed up to <dll>.bak.
@@ -84,6 +85,7 @@ namespace YoutubersLifeFixes
             fixes.Add(new PublicConcertVenueFix());
             fixes.Add(new SubscriberAwardFix());
             fixes.Add(new OverdueEventFix());
+            fixes.Add(new MiniStoryKeyPointFix());
             return fixes;
         }
 
